@@ -2423,6 +2423,7 @@ securecallfunction(_BogusTestForTaint)
 							[115] = true, -- Dragonblight, WotLK
 							[116] = true, -- Grizzly Hills, WotLK
 							[117] = true, -- Howling Fjord, WotLK
+							[118] = true, -- Icecrown Citadel (DK intro), WotLK
 							[119] = true, -- Sholazar Basin, WotLK
 							[121] = true, -- Zul'Drak, WotLK
 							[170] = true, -- Hrothgar's Landing, WotLK
@@ -2574,6 +2575,7 @@ securecallfunction(_BogusTestForTaint)
 							[1543] = true, -- The Maw 9.0 , during 57690, rescuing prince renathal
 							[1550] = true, -- Thorgast, The Maw,   quest 57693
 							[1565] = true, -- Ardenweald 9.0
+							[1602] = true, -- Icecrown Citadel (DK intro)
 							[1648] = true, -- The Maw (intro version) 9.0
 							[1666] = true, -- Necrotic Wake 9.0 , (dungeon)
 							[1670] = true, -- Oribos 9.0 , TODO: so far no chests and rares
@@ -2600,6 +2602,7 @@ securecallfunction(_BogusTestForTaint)
 							[1630] = true, -- Thorgast 9.0 ?2? Kaltherzinterstitia Ebene 6
 							[1961] = true, -- Korthia 9.1
 							[1970] = true, -- Zereth Mortis
+							[2016] = true, -- Tazavesh, the Veiled Market
 							-- Dragon Flight
 							[940]  = true, -- The Vindikaar . Oberdeck(quest:77408)
 							[2109] = true, -- Forbidden Reach: Creche (Evoker)
@@ -2706,9 +2709,10 @@ securecallfunction(_BogusTestForTaint)
 							[2395] = true, -- Quel'thalas: Eversong Woods (Midnight)
 							[2405] = true, -- Quel'thalas: Voidstorm
 							[2413] = true, -- Quel'thalas: Harandar
+							[2576] = true, -- Quel'thalas: Harandar: cave (deDE "Die Höhle"; micro map, parent 2413)
 							[2424] = true, -- Isle of Quel'danas - Isle of Quel'danas
-							[2444] = true, -- Isle of Quel'danas - Slayer's Rise
-							[2537] = true, -- Isle of Quel'danas? - TODO: Yoshimo: check (internally named "unknown")
+							[2444] = true, -- Quel'thalas: Voidstorm: Slayer's Rise (deDE Schlächteranhöhe; zone map, parent 2405)
+							[2537] = true, -- Quel'thalas continent map (Midnight); it is in Grail.continents, the player's map is never a continent, so this entry has no effect
 							[2565] = true, -- Isle of Quel'danas, MN intro questchain (Liadrin id:236693) / quest 86834
 							[2437] = true, -- Quel'thalas: Zul'Aman (Midnight)
 							[2536] = true, -- Quel'thalas: Zul'Aman (Midnight): Atal'Aman
