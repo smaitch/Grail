@@ -3086,6 +3086,13 @@ securecallfunction(_BogusTestForTaint)
 					for index, repName in pairs(self.reputationMapping) do
 						self.reverseReputationMapping[repName] = index
 					end
+					-- Forever: its own factions win when their name repeats an older faction the client does not know
+					-- (2740 and 1090 are both "Kirin Tor"; otherwise pairs() decides which code a learned reputation gets).
+					if self.existsForever then
+						for hexIndex in pairs(self.reputationMappingForever) do
+							self.reverseReputationMapping[self.reputationMapping[hexIndex]] = hexIndex
+						end
+					end
 
 					-- _GrailLoadContinentData is a file-scope local.  Called with no Grail
 					-- argument so securecallfunction provides a clean execution frame.
@@ -5205,6 +5212,40 @@ if self.GDE.debug then print("GARRISON_BUILDING_UPDATE ", buildingId) end
             ["AD2"] = "Neutral", -- 2770
             ["AD4"] = "Neutral", -- 2772
             ["AD5"] = "Neutral", -- 2773
+			},
+
+		--	Factions only WoW: Forever has (IDs from Grail-Reputations-_forever_.lua, English names from Wowhead, localized at runtime
+		--	like the others).  They join reputationMapping and reputationMappingFaction only in Forever (see after this table),
+		--	because other clients do not know these IDs and some names repeat factions that exist there (442 Kirin Tor),
+		--	which would make reverseReputationMapping ambiguous.
+		reputationMappingForever = {
+			["1F4"] = "Faction 500",	-- 500; TODO: Yoshimo: name and side unknown, the Forever client (Alliance and Horde) and Wowhead do not know it
+			["A1A"] = "Azeroth Commerce Authority",	-- 2586
+			["A1B"] = "Durotar Supply and Logistics",	-- 2587
+			["AB4"] = "Kirin Tor",	-- 2740
+			["AC6"] = "Nightclaw Druids",	-- 2758
+			["ADA"] = "Windshapers",	-- 2778
+			["ADB"] = "High Order",	-- 2779
+			["AE3"] = "Earthen Ring",	-- 2787
+			["AEE"] = "Darkspear Raiders",	-- 2798
+			["AEF"] = "Theramore Expeditionary Force",	-- 2799
+			["B0A"] = "Brotherhood of the Horse",	-- 2826
+			["B0B"] = "Powderfuse",	-- 2827
+			},
+
+		reputationMappingFactionForever = {
+			["1F4"] = "Neutral",	-- 500; TODO: Yoshimo: name and side unknown, the Forever client (Alliance and Horde) and Wowhead do not know it
+			["A1A"] = "Alliance",	-- 2586; only the Alliance character gets a name, Wowhead gives no side
+			["A1B"] = "Horde",	-- 2587; only the Horde character gets a name, Wowhead gives no side
+			["AB4"] = "Alliance",	-- 2740
+			["AC6"] = "Neutral",	-- 2758
+			["ADA"] = "Horde",	-- 2778
+			["ADB"] = "Alliance",	-- 2779
+			["AE3"] = "Horde",	-- 2787
+			["AEE"] = "Neutral",	-- 2798
+			["AEF"] = "Neutral",	-- 2799
+			["B0A"] = "Alliance",	-- 2826; only the Alliance character gets a name, Wowhead gives no side
+			["B0B"] = "Neutral",	-- 2827
 			},
 
 		slashCommandOptions = {},
@@ -15032,6 +15073,16 @@ end
 		end,
 
 		}
+
+-- Forever only: its own factions join the reputation tables here, before Grail-Reputations-_forever_.lua (load on demand) reads them.
+if Grail.existsForever then
+	for hexIndex, name in pairs(Grail.reputationMappingForever) do
+		Grail.reputationMapping[hexIndex] = name
+	end
+	for hexIndex, side in pairs(Grail.reputationMappingFactionForever) do
+		Grail.reputationMappingFaction[hexIndex] = side
+	end
+end
 
 local locale = GetLocale()
 local me = Grail
