@@ -12,6 +12,7 @@ release = tonumber(release)
 interface = tonumber(interface)
 
 if release >= 0 then
+G[1000270]='Unguarded Thunder Ale Barrel'
 G[1415107]='Burned-Out Remains'
 G[1630696]='Dragonmaw Catapult'
 G[1671518]='Tattered Spellbook'
@@ -31,4 +32,8 @@ end
 if release >= 70959 then
 G[1630696]='Dragonmaw Catapult'
 G[1671518]='Tattered Spellbook'
+end
+
+if release >= 71139 then
+G[1000270]='Unguarded Thunder Ale Barrel'
 end
