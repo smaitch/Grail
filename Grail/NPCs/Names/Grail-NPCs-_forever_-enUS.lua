@@ -36,4 +36,5 @@ end
 
 if release >= 71139 then
 G[1000270]='Unguarded Thunder Ale Barrel'
+G[1061934]='Brazier of the Dormant Flame'
 end
