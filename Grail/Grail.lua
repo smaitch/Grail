@@ -6266,8 +6266,16 @@ if self.GDE.debug then print("GARRISON_BUILDING_UPDATE ", buildingId) end
 			local retval, currentLevel = false, nil
 			if C_AzeriteItem then
 				if C_AzeriteItem.GetPowerLevel and C_AzeriteItem.FindActiveAzeriteItem then
-					local azeriteItemLocation = C_AzeriteItem.FindActiveAzeriteItem()
-					currentLevel = azeriteItemLocation and C_AzeriteItem.GetPowerLevel(azeriteItemLocation) or 0
+					-- C_AzeriteItem.FindActiveAzeriteItem()/GetPowerLevel() can error at runtime
+					-- (e.g. a stale ItemLocation) even when both functions are present, so guard
+					-- each call with the shared taint-safe pcall wrapper instead of calling directly.
+					local okLocation, azeriteItemLocation = _Safe(C_AzeriteItem.FindActiveAzeriteItem)
+					if okLocation and azeriteItemLocation then
+						local okLevel, powerLevel = _Safe(C_AzeriteItem.GetPowerLevel, azeriteItemLocation)
+						currentLevel = (okLevel and powerLevel) or 0
+					else
+						currentLevel = 0
+					end
 				end
 			end
 			if nil ~= currentLevel and currentLevel >= soughtLevel then
