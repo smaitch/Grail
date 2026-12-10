@@ -1675,7 +1675,7 @@ if nil == Grail or Grail.versionNumber < Grail_File_Version then
 		Grail.capabilities.usesCampaignInfo = Grail.existsMainline
 		Grail.capabilities.usesCalendar = Grail.existsMainline
 		Grail.capabilities.usesAzerothAsCosmicMap = Grail.existsClassicEra or Grail.existsForever
-		Grail.capabilities.usesQuestHyperlink = Grail.existsMainline or Grail.existsClassicWrathOfTheLichKing or Grail.existsClassicCataclysm or Grail.existsClassicPandaria
+		Grail.capabilities.usesQuestHyperlink = Grail.existsMainline or Grail.existsClassicWrathOfTheLichKing or Grail.existsClassicCataclysm or Grail.existsClassicPandaria or Grail.existsForever
 		Grail.capabilities.usesFollowers = Grail.existsMainline
 		Grail.capabilities.usesWorldEvents = Grail.existsMainline
 		Grail.capabilities.usesWorldQuests = Grail.existsMainline
@@ -2423,6 +2423,7 @@ securecallfunction(_BogusTestForTaint)
 							[115] = true, -- Dragonblight, WotLK
 							[116] = true, -- Grizzly Hills, WotLK
 							[117] = true, -- Howling Fjord, WotLK
+							[118] = true, -- Icecrown Citadel (DK intro), WotLK
 							[119] = true, -- Sholazar Basin, WotLK
 							[121] = true, -- Zul'Drak, WotLK
 							[170] = true, -- Hrothgar's Landing, WotLK
@@ -2574,6 +2575,7 @@ securecallfunction(_BogusTestForTaint)
 							[1543] = true, -- The Maw 9.0 , during 57690, rescuing prince renathal
 							[1550] = true, -- Thorgast, The Maw,   quest 57693
 							[1565] = true, -- Ardenweald 9.0
+							[1602] = true, -- Icecrown Citadel (DK intro)
 							[1648] = true, -- The Maw (intro version) 9.0
 							[1666] = true, -- Necrotic Wake 9.0 , (dungeon)
 							[1670] = true, -- Oribos 9.0 , TODO: so far no chests and rares
@@ -2600,6 +2602,7 @@ securecallfunction(_BogusTestForTaint)
 							[1630] = true, -- Thorgast 9.0 ?2? Kaltherzinterstitia Ebene 6
 							[1961] = true, -- Korthia 9.1
 							[1970] = true, -- Zereth Mortis
+							[2016] = true, -- Tazavesh, the Veiled Market
 							-- Dragon Flight
 							[940]  = true, -- The Vindikaar . Oberdeck(quest:77408)
 							[2109] = true, -- Forbidden Reach: Creche (Evoker)
@@ -2706,9 +2709,10 @@ securecallfunction(_BogusTestForTaint)
 							[2395] = true, -- Quel'thalas: Eversong Woods (Midnight)
 							[2405] = true, -- Quel'thalas: Voidstorm
 							[2413] = true, -- Quel'thalas: Harandar
+							[2576] = true, -- Quel'thalas: Harandar: cave (deDE "Die Höhle"; micro map, parent 2413)
 							[2424] = true, -- Isle of Quel'danas - Isle of Quel'danas
-							[2444] = true, -- Isle of Quel'danas - Slayer's Rise
-							[2537] = true, -- Isle of Quel'danas? - TODO: Yoshimo: check (internally named "unknown")
+							[2444] = true, -- Quel'thalas: Voidstorm: Slayer's Rise (deDE Schlächteranhöhe; zone map, parent 2405)
+							[2537] = true, -- Quel'thalas continent map (Midnight); it is in Grail.continents, the player's map is never a continent, so this entry has no effect
 							[2565] = true, -- Isle of Quel'danas, MN intro questchain (Liadrin id:236693) / quest 86834
 							[2437] = true, -- Quel'thalas: Zul'Aman (Midnight)
 							[2536] = true, -- Quel'thalas: Zul'Aman (Midnight): Atal'Aman
@@ -3081,6 +3085,13 @@ securecallfunction(_BogusTestForTaint)
 					self.reverseReputationMapping = {}
 					for index, repName in pairs(self.reputationMapping) do
 						self.reverseReputationMapping[repName] = index
+					end
+					-- Forever: its own factions win when their name repeats an older faction the client does not know
+					-- (2740 and 1090 are both "Kirin Tor"; otherwise pairs() decides which code a learned reputation gets).
+					if self.existsForever then
+						for hexIndex in pairs(self.reputationMappingForever) do
+							self.reverseReputationMapping[self.reputationMapping[hexIndex]] = hexIndex
+						end
 					end
 
 					-- _GrailLoadContinentData is a file-scope local.  Called with no Grail
@@ -5201,6 +5212,40 @@ if self.GDE.debug then print("GARRISON_BUILDING_UPDATE ", buildingId) end
             ["AD2"] = "Neutral", -- 2770
             ["AD4"] = "Neutral", -- 2772
             ["AD5"] = "Neutral", -- 2773
+			},
+
+		--	Factions only WoW: Forever has (IDs from Grail-Reputations-_forever_.lua, English names from Wowhead, localized at runtime
+		--	like the others).  They join reputationMapping and reputationMappingFaction only in Forever (see after this table),
+		--	because other clients do not know these IDs and some names repeat factions that exist there (442 Kirin Tor),
+		--	which would make reverseReputationMapping ambiguous.
+		reputationMappingForever = {
+			["1F4"] = "Faction 500",	-- 500; TODO: Yoshimo: name and side unknown, the Forever client (Alliance and Horde) and Wowhead do not know it
+			["A1A"] = "Azeroth Commerce Authority",	-- 2586
+			["A1B"] = "Durotar Supply and Logistics",	-- 2587
+			["AB4"] = "Kirin Tor",	-- 2740
+			["AC6"] = "Nightclaw Druids",	-- 2758
+			["ADA"] = "Windshapers",	-- 2778
+			["ADB"] = "High Order",	-- 2779
+			["AE3"] = "Earthen Ring",	-- 2787
+			["AEE"] = "Darkspear Raiders",	-- 2798
+			["AEF"] = "Theramore Expeditionary Force",	-- 2799
+			["B0A"] = "Brotherhood of the Horse",	-- 2826
+			["B0B"] = "Powderfuse",	-- 2827
+			},
+
+		reputationMappingFactionForever = {
+			["1F4"] = "Neutral",	-- 500; TODO: Yoshimo: name and side unknown, the Forever client (Alliance and Horde) and Wowhead do not know it
+			["A1A"] = "Alliance",	-- 2586; only the Alliance character gets a name, Wowhead gives no side
+			["A1B"] = "Horde",	-- 2587; only the Horde character gets a name, Wowhead gives no side
+			["AB4"] = "Alliance",	-- 2740
+			["AC6"] = "Neutral",	-- 2758
+			["ADA"] = "Horde",	-- 2778
+			["ADB"] = "Alliance",	-- 2779
+			["AE3"] = "Horde",	-- 2787
+			["AEE"] = "Neutral",	-- 2798
+			["AEF"] = "Neutral",	-- 2799
+			["B0A"] = "Alliance",	-- 2826; only the Alliance character gets a name, Wowhead gives no side
+			["B0B"] = "Neutral",	-- 2827
 			},
 
 		slashCommandOptions = {},
@@ -9357,10 +9402,14 @@ end
 --					local currentQuestId = tonumber(codeString)
 --					if nil == currentQuestId then currentQuestId = tonumber(strsub(codeString, 2)) end
 					local currentQuestId = numeric
+					-- A code that does not resolve to a quest would otherwise be used as a nil table index below.
+					if nil == currentQuestId then
+						print("*** NIL from ", codeString, questId)
+						return false, { Grail.bitMaskInvalidated }
+					end
 
 					local t = Grail.questStatusCache.Q[currentQuestId] or {}
 					if not tContains(t, questId) then tinsert(t, questId) end
-					if nil == currentQuestId then print("*** NIL from ", codeString, questId) end
 					Grail.questStatusCache.Q[currentQuestId] = t
 					local subCode = Grail:StatusCode(currentQuestId)
 					--	SMH 2014-02-09
@@ -9776,10 +9825,12 @@ end
 					else
 						isComplete = 0
 					end
-					isDaily = (Enum.QuestFrequency.Daily == info.frequency)
+					-- Classic clients count info.frequency from 1 (default 1, daily 2, weekly 3), while
+					-- Enum.QuestFrequency holds the retail values; the LE_ constants match the client.
+					isDaily = ((LE_QUEST_FREQUENCY_DAILY or Enum.QuestFrequency.Daily) == info.frequency)
 					startEvent = info.startEvent
 					displayQuestID = nil
-					isWeekly = (Enum.QuestFrequency.Weekly == info.frequency)
+					isWeekly = ((LE_QUEST_FREQUENCY_WEEKLY or Enum.QuestFrequency.Weekly) == info.frequency)
 					isTask = info.isTask
 					isBounty = info.isBounty
 					isStory = info.isStory
@@ -15022,6 +15073,16 @@ end
 		end,
 
 		}
+
+-- Forever only: its own factions join the reputation tables here, before Grail-Reputations-_forever_.lua (load on demand) reads them.
+if Grail.existsForever then
+	for hexIndex, name in pairs(Grail.reputationMappingForever) do
+		Grail.reputationMapping[hexIndex] = name
+	end
+	for hexIndex, side in pairs(Grail.reputationMappingFactionForever) do
+		Grail.reputationMappingFaction[hexIndex] = side
+	end
+end
 
 local locale = GetLocale()
 local me = Grail
