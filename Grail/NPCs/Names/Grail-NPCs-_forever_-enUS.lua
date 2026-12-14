@@ -39,3 +39,9 @@ G[1000270]='Unguarded Thunder Ale Barrel'
 G[1061934]='Brazier of the Dormant Flame'
 G[1665289]='Discarded Fishing Toolbox'
 end
+
+if release >= 71346 then
+G[1017182]='Buzzbox 827'
+G[1175320]='WANTED: Murkdeep!'
+G[1660964]='Misplaced Packages'
+end
