@@ -13123,21 +13123,13 @@ end
 			local skillLevel = self.NO_SKILL
 			if "R" == professionCode then
 				skillLevel = self:_RidingSkillLevel()
-			elseif GetNumSkillLines and GetSkillLineInfo then
-				-- Classic Era still has the global skill list, which knows the skills by their localized name only.
-				local professionName = self.professionMapping[professionCode]
-				if nil ~= professionName then
-					local numSkills = GetNumSkillLines()
-					for i = 1, numSkills do
-						local skillName, header, isExpanded, skillRank, numTempPoints, skillModifier, skillMaxRank, isAbandonable, stepCost, rankCost, minLevel, skillCostType, skillDescription = GetSkillLineInfo(i)
-						if skillName == professionName then
-							skillLevel = skillRank
-						end
-					end
-				end
 			else
-				-- WoW: Forever and retail dropped the global skill list; GetProfessions needs no open profession window.
+				-- By the skill line id first (retail, WoW: Forever; GetProfessions needs no open profession window), and where
+				-- that finds nothing by the localized name in the global skill list (Classic Era, where GetProfessions reports none).
 				skillLevel = self:_ProfessionRank(professionCode)
+				if self.NO_SKILL == skillLevel then
+					skillLevel = self:_ProfessionRankByName(professionCode)
+				end
 			end
 			if skillLevel >= professionValue then
 				retval = true
@@ -13209,28 +13201,34 @@ end
 		end,
 
 		--	Internal Use.
+		--	The skill level in the profession of the code that the global skill list reports (Classic Era and the other Classic
+		--	clients that still have it), matched by the localized name because that list knows no ids.
+		--	@return The level, or Grail.NO_SKILL when the character does not have the profession or the client has no such list.
+		_ProfessionRankByName = function(self, professionCode)
+			local professionName = self.professionMapping[professionCode]
+			if nil == professionName or not (GetNumSkillLines and GetSkillLineInfo) then return self.NO_SKILL end
+			local skillLevel = self.NO_SKILL
+			for i = 1, GetNumSkillLines() do
+				local skillName, header, _, skillRank = GetSkillLineInfo(i)
+				if not header and skillName == professionName then
+					skillLevel = skillRank
+				end
+			end
+			return skillLevel
+		end,
+
+		--	Internal Use.
 		--	A text that changes whenever a profession is learned, unlearned or its level (or a tier's) changes, so that
 		--	the profession status of quests is only recalculated then.
 		_ProfessionSignature = function(self)
 			local parts = {}
-			local lines = self:_SkillLines()
-			if lines then
-				local baseIds = {}
-				for _, baseId in pairs(self.professionBaseIdMapping) do baseIds[baseId] = true end
-				for skillId, line in pairs(lines) do
-					if baseIds[skillId] or baseIds[line.parent] then
-						tinsert(parts, skillId .. ":" .. line.rank .. ":" .. line.maxRank)
-					end
+			for key, entry in pairs(self:_ProfessionSnapshot()) do
+				local tiers = {}
+				for skillId, tier in pairs(entry.tiers) do
+					tinsert(tiers, skillId .. "=" .. tier.rank .. "/" .. tier.maxRank)
 				end
-			elseif GetNumSkillLines and GetSkillLineInfo then
-				local names = {}
-				for _, name in pairs(self.professionMapping) do names[name] = true end
-				for i = 1, GetNumSkillLines() do
-					local skillName, header, _, skillRank, _, _, skillMaxRank = GetSkillLineInfo(i)
-					if not header and names[skillName] then
-						tinsert(parts, skillName .. ":" .. tostring(skillRank) .. ":" .. tostring(skillMaxRank))
-					end
-				end
+				table.sort(tiers)
+				tinsert(parts, key .. ":" .. entry.rank .. ":" .. entry.maxRank .. (#tiers > 0 and ("[" .. table.concat(tiers, ",") .. "]") or ""))
 			end
 			table.sort(parts)
 			return table.concat(parts, ",")
@@ -13238,7 +13236,8 @@ end
 
 		--	Internal Use.
 		--	The professions of the character as { [key] = { name, rank, maxRank, tiers = { [skillId] = { rank, maxRank } } } }.  The key is
-		--	the base skill line id; the localized name where the client knows no ids (Classic Era).
+		--	the base skill line id; the localized name where the client knows no ids (Classic Era).  C_SkillInfo is asked first
+		--	and the global skill list only when that lists no profession, so every client variant finds its professions.
 		_ProfessionSnapshot = function(self)
 			local snapshot = {}
 			local lines = self:_SkillLines()
@@ -13254,7 +13253,8 @@ end
 					local entry = snapshot[line.parent]
 					if entry then entry.tiers[skillId] = { rank = line.rank, maxRank = line.maxRank } end
 				end
-			elseif GetNumSkillLines and GetSkillLineInfo then
+			end
+			if nil == next(snapshot) and GetNumSkillLines and GetSkillLineInfo then
 				local names = {}
 				for _, name in pairs(self.professionMapping) do names[name] = true end
 				for i = 1, GetNumSkillLines() do
