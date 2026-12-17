@@ -3267,6 +3267,10 @@ frame:RegisterEvent("GOSSIP_ENTER_CODE")	-- gossipIndex
 					frame:RegisterEvent("QUEST_REMOVED")
 					frame:RegisterEvent("QUEST_TURNED_IN")
 					frame:RegisterEvent("SKILL_LINES_CHANGED")
+					-- SKILL_LINES_CHANGED need not fire at the login, so the professions are noted once their skill lines have loaded.
+					if C_Timer and C_Timer.After then
+						C_Timer.After(10, function() securecallfunction(function() Grail:_ProfessionNote(true) end) end)
+					end
 					if frame.RegisterUnitEvent then
 						frame:RegisterUnitEvent("UNIT_AURA", "player")
 						frame:RegisterUnitEvent("UNIT_QUEST_LOG_CHANGED", "player")
@@ -10266,6 +10270,7 @@ end
 			if signature ~= self.professionSignature then
 				self.professionSignature = signature
 				self:_HandleEventChatMsgSkill()
+				self:_ProfessionNote(false)
 			end
 		end,
 
@@ -13174,7 +13179,7 @@ end
 			for i = 1, C_SkillInfo.GetNumSkillLines() do
 				local info = C_SkillInfo.GetSkillLineInfo(i)
 				if info and not info.isHeader and info.skillID then
-					lines[info.skillID] = { rank = info.rank or 0, maxRank = info.maxRank or 0, parent = info.parentSkillLineID or 0, name = info.name }
+					lines[info.skillID] = { rank = info.rank or 0, maxRank = info.maxRank or 0, parent = info.parentSkillLineID or 0, name = info.name or "?" }
 				end
 			end
 			if nil == next(lines) then return nil end		-- not loaded yet, so do not keep it
@@ -13229,6 +13234,109 @@ end
 			end
 			table.sort(parts)
 			return table.concat(parts, ",")
+		end,
+
+		--	Internal Use.
+		--	The professions of the character as { [key] = { name, rank, maxRank, tiers = { [skillId] = { rank, maxRank } } } }.  The key is
+		--	the base skill line id; the localized name where the client knows no ids (Classic Era).
+		_ProfessionSnapshot = function(self)
+			local snapshot = {}
+			local lines = self:_SkillLines()
+			if lines then
+				local baseIds = {}
+				for _, baseId in pairs(self.professionBaseIdMapping) do baseIds[baseId] = true end
+				for skillId, line in pairs(lines) do
+					if baseIds[skillId] then
+						snapshot[skillId] = { name = line.name, rank = line.rank, maxRank = line.maxRank, tiers = {} }
+					end
+				end
+				for skillId, line in pairs(lines) do
+					local entry = snapshot[line.parent]
+					if entry then entry.tiers[skillId] = { rank = line.rank, maxRank = line.maxRank } end
+				end
+			elseif GetNumSkillLines and GetSkillLineInfo then
+				local names = {}
+				for _, name in pairs(self.professionMapping) do names[name] = true end
+				for i = 1, GetNumSkillLines() do
+					local skillName, header, _, skillRank, _, _, skillMaxRank = GetSkillLineInfo(i)
+					if not header and names[skillName] then
+						snapshot[skillName] = { name = skillName, rank = skillRank, maxRank = skillMaxRank, tiers = {} }
+					end
+				end
+			end
+			return snapshot
+		end,
+
+		--	Internal Use.
+		--	One line of text for a snapshot: "Mining (186) 2/75 [2572=1/300, 2916=2/100]; ..." or "none".
+		_ProfessionText = function(self, snapshot)
+			local parts = {}
+			for key, entry in pairs(snapshot) do
+				local tiers = {}
+				for skillId, tier in pairs(entry.tiers) do
+					tinsert(tiers, strformat("%s=%s/%s", skillId, tier.rank, tier.maxRank))
+				end
+				table.sort(tiers)
+				tinsert(parts, strformat("%s (%s) %s/%s", entry.name, key, entry.rank, entry.maxRank) .. (#tiers > 0 and (" [" .. table.concat(tiers, ", ") .. "]") or ""))
+			end
+			table.sort(parts)
+			return #parts > 0 and table.concat(parts, "; ") or "none"
+		end,
+
+		--	Internal Use.
+		--	What differs between two snapshots, as a sorted list of texts.
+		_ProfessionChanges = function(self, before, now)
+			local changes = {}
+			for key, entry in pairs(now) do
+				local old = before[key]
+				if nil == old then
+					tinsert(changes, "learned " .. self:_ProfessionText({ [key] = entry }))
+				else
+					local parts = {}
+					if old.rank ~= entry.rank or old.maxRank ~= entry.maxRank then
+						tinsert(parts, strformat("%s/%s -> %s/%s", old.rank, old.maxRank, entry.rank, entry.maxRank))
+					end
+					for skillId, tier in pairs(entry.tiers) do
+						local oldTier = old.tiers[skillId]
+						if nil == oldTier then
+							tinsert(parts, strformat("tier %s new %s/%s", skillId, tier.rank, tier.maxRank))
+						elseif oldTier.rank ~= tier.rank or oldTier.maxRank ~= tier.maxRank then
+							tinsert(parts, strformat("tier %s %s/%s -> %s/%s", skillId, oldTier.rank, oldTier.maxRank, tier.rank, tier.maxRank))
+						end
+					end
+					for skillId in pairs(old.tiers) do
+						if nil == entry.tiers[skillId] then tinsert(parts, strformat("tier %s lost", skillId)) end
+					end
+					if #parts > 0 then
+						tinsert(changes, strformat("%s (%s) ", entry.name, key) .. table.concat(parts, ", "))
+					end
+				end
+			end
+			for key, old in pairs(before) do
+				if nil == now[key] then
+					tinsert(changes, strformat("unlearned %s (%s) was %s/%s", old.name, key, old.rank, old.maxRank))
+				end
+			end
+			table.sort(changes)
+			return changes
+		end,
+
+		--	Internal Use.
+		--	Notes the professions in the tracking log: once after the login (PROFESSIONS), then every change (PROFESSION_CHANGE).
+		--	Only while tracking, debug or research is on, like the other tracking lines.
+		_ProfessionNote = function(self, atLogin)
+			local now = self:_ProfessionSnapshot()
+			local before = self.professionSnapshot
+			self.professionSnapshot = now
+			if atLogin then self.professionLoginNoted = true end
+			if not (self.GDE and (self.GDE.tracking or self.GDE.debug or self.GDE.research)) then return end
+			if atLogin then
+				self:_AddTrackingMessage("PROFESSIONS: " .. self:_ProfessionText(now))
+			elseif self.professionLoginNoted and before then
+				for _, change in ipairs(self:_ProfessionChanges(before, now)) do
+					self:_AddTrackingMessage("PROFESSION_CHANGE: " .. change)
+				end
+			end
 		end,
 
 		--	Internal Use.
