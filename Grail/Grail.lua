@@ -13268,6 +13268,13 @@ end
 		end,
 
 		--	Internal Use.
+		--	"Mining (186)", or only the name where the key is the name itself (Classic Era).
+		_ProfessionLabel = function(self, key, entry)
+			if tostring(key) == tostring(entry.name) then return tostring(entry.name) end
+			return strformat("%s (%s)", entry.name, key)
+		end,
+
+		--	Internal Use.
 		--	One line of text for a snapshot: "Mining (186) 2/75 [2572=1/300, 2916=2/100]; ..." or "none".
 		_ProfessionText = function(self, snapshot)
 			local parts = {}
@@ -13277,7 +13284,7 @@ end
 					tinsert(tiers, strformat("%s=%s/%s", skillId, tier.rank, tier.maxRank))
 				end
 				table.sort(tiers)
-				tinsert(parts, strformat("%s (%s) %s/%s", entry.name, key, entry.rank, entry.maxRank) .. (#tiers > 0 and (" [" .. table.concat(tiers, ", ") .. "]") or ""))
+				tinsert(parts, self:_ProfessionLabel(key, entry) .. strformat(" %s/%s", entry.rank, entry.maxRank) .. (#tiers > 0 and (" [" .. table.concat(tiers, ", ") .. "]") or ""))
 			end
 			table.sort(parts)
 			return #parts > 0 and table.concat(parts, "; ") or "none"
@@ -13308,13 +13315,13 @@ end
 						if nil == entry.tiers[skillId] then tinsert(parts, strformat("tier %s lost", skillId)) end
 					end
 					if #parts > 0 then
-						tinsert(changes, strformat("%s (%s) ", entry.name, key) .. table.concat(parts, ", "))
+						tinsert(changes, self:_ProfessionLabel(key, entry) .. " " .. table.concat(parts, ", "))
 					end
 				end
 			end
 			for key, old in pairs(before) do
 				if nil == now[key] then
-					tinsert(changes, strformat("unlearned %s (%s) was %s/%s", old.name, key, old.rank, old.maxRank))
+					tinsert(changes, strformat("unlearned %s was %s/%s", self:_ProfessionLabel(key, old), old.rank, old.maxRank))
 				end
 			end
 			table.sort(changes)
