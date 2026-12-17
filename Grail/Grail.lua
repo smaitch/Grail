@@ -9160,6 +9160,7 @@ end
 				if checkEverAbandoned or checkNeverAbandoned then questEverAbandoned = Grail:HasQuestEverBeenAbandoned(value) end
 				if checkProfession then professionGood = Grail:ProfessionExceeds(subcode, value) end
 				if checkSkillLineProfession then professionGood = Grail:ProfessionSkillLineExceeds(math.floor(value / 1000), value % 1000) end
+				if checkProfession or checkSkillLineProfession then Grail.professionCodesSeen = (Grail.professionCodesSeen or 0) + 1 end	-- see StatusCode
 				if checkEverAccepted then questEverAccepted = Grail:HasQuestEverBeenAccepted(value) end
 				if checkHasSkill or checkSkillLack then hasSkill = Grail:_HasSkill(value) end
 				if checkEverCastSpell then spellEverCast = Grail:_EverCastSpell(value) end
@@ -10153,6 +10154,7 @@ end
 		end,
 
 		_HandleEventChatMsgSkill = function(self)
+			self._skillLinesCache = nil
 			if nil ~= self.questStatusCache then
 				self:_StatusCodeInvalidate(self.questStatusCache["P"])
 				self.questStatusCache["P"] = {}
@@ -10257,6 +10259,13 @@ end
 		_HandleEventSkillLinesChanged = function(self)
 			for spellId in pairs(self.questStatusCache['S']) do
 				self:_StatusCodeInvalidate(self.questStatusCache['S'][spellId])
+			end
+			-- Learning or unlearning a profession and raising a tier fire this event; unlearning prints no skill message.
+			self._skillLinesCache = nil
+			local signature = self:_ProfessionSignature()
+			if signature ~= self.professionSignature then
+				self.professionSignature = signature
+				self:_HandleEventChatMsgSkill()
 			end
 		end,
 
@@ -13036,6 +13045,10 @@ end
 			-- 'Junkyard Tinkering',	-- 2720,
 			-- 'Stygia Crafting',		-- 2811,
 		},
+		-- The base skill line id of each profession, as GetProfessionInfo and C_SkillInfo report it (the tiers above have
+		-- this id as their parent).  Riding has no profession slot, so it is not listed.
+		professionBaseIdMapping = { A = 171, B = 164, C = 185, E = 333, F = 356, H = 182, I = 773, J = 755, L = 165, M = 186, N = 202, S = 393, T = 197, X = 794, Z = 129, },
+
 		-- The values for the following are returned from C_TradeSkillUI.GetCategories() on 2021-03-10
 		-- For Cooking and Fishing we need to use C_TradeSkillUI.GetCategoryInfo(categoryId) which returns
 		--		name, skillLineCurrentLevel, skillLineMaxLevel all in a table
@@ -13102,53 +13115,24 @@ end
 		--	@use hasSkill, skillLevel = Grail:ProfessionExceeds('Z', 125)
 		ProfessionExceeds = function(self, professionCode, professionValue)
 			local retval = false
-			local skillLevel, ignore1, ignore2 = self.NO_SKILL, nil, nil
-			if self.existsClassic then
-				if "R" == professionCode then
-					skillLevel = self:_RidingSkillLevel()
-				else
-					local professionName = self.professionMapping[professionCode]
-					if nil ~= professionName then
-						local numSkills = GetNumSkillLines()
-						for i = 1, numSkills do
-							local skillName, header, isExpanded, skillRank, numTempPoints, skillModifier, skillMaxRank, isAbandonable, stepCost, rankCost, minLevel, skillCostType, skillDescription = GetSkillLineInfo(i)
-							if skillName == professionName then
-								skillLevel = skillRank
-							end
+			local skillLevel = self.NO_SKILL
+			if "R" == professionCode then
+				skillLevel = self:_RidingSkillLevel()
+			elseif GetNumSkillLines and GetSkillLineInfo then
+				-- Classic Era still has the global skill list, which knows the skills by their localized name only.
+				local professionName = self.professionMapping[professionCode]
+				if nil ~= professionName then
+					local numSkills = GetNumSkillLines()
+					for i = 1, numSkills do
+						local skillName, header, isExpanded, skillRank, numTempPoints, skillModifier, skillMaxRank, isAbandonable, stepCost, rankCost, minLevel, skillCostType, skillDescription = GetSkillLineInfo(i)
+						if skillName == professionName then
+							skillLevel = skillRank
 						end
 					end
 				end
 			else
-				local skillName = nil
-				local prof1, prof2, archaeology, fishing, cooking, firstAid = GetProfessions()
-				-- TODO: Remove the use of firstAid as a profession
-
--- local name, texture, rank, maxRank, numSpells, spelloffset, skillLine, rankModifier, specializationIndex, specializationOffset, skillLineName = GetProfessionInfo(index)
-
-				if "X" == professionCode and nil ~= archaeology then
-					ignore1, ignore2, skillLevel = GetProfessionInfo(archaeology)
-				elseif "F" == professionCode and nil ~= fishing then
-					ignore1, ignore2, skillLevel = GetProfessionInfo(fishing)
-				elseif "C" == professionCode and nil ~= cooking then
-					ignore1, ignore2, skillLevel = GetProfessionInfo(cooking)
-				elseif "Z" == professionCode and nil ~= firstAid then
-					ignore1, ignore2, skillLevel = GetProfessionInfo(firstAid)
-				elseif "R" == professionCode then
-					skillLevel = self:_RidingSkillLevel()
-				else
-					local professionName = self.professionMapping[professionCode]
-					if nil ~= prof1 then
-						skillName, ignore1, skillLevel = GetProfessionInfo(prof1)
-					end
-					if skillName ~= professionName then
-						if nil ~= prof2 then
-							skillName, ignore1, skillLevel = GetProfessionInfo(prof2)
-						end
-						if skillName ~= professionName then
-							skillLevel = self.NO_SKILL
-						end
-					end
-				end
+				-- WoW: Forever and retail dropped the global skill list; GetProfessions needs no open profession window.
+				skillLevel = self:_ProfessionRank(professionCode)
 			end
 			if skillLevel >= professionValue then
 				retval = true
@@ -13165,12 +13149,86 @@ end
 		--	@return True when the character possesses the skill line at or above minLevel, false otherwise.
 		--	@return The actual skill level the character has in that tier (0 if not possessed).
 		ProfessionSkillLineExceeds = function(self, skillLineId, minLevel)
-			if not C_TradeSkillUI then return false, 0 end
-			if not C_TradeSkillUI.GetProfessionInfoBySkillLineID then return false, 0 end
-			local info = C_TradeSkillUI.GetProfessionInfoBySkillLineID(skillLineId)
-			if not info then return false, 0 end
-			local level = info.skillLevel or 0
+			-- C_SkillInfo lists every learned tier of a profession, also while no profession window has been opened.
+			local level
+			local lines = self:_SkillLines()
+			if lines and lines[skillLineId] then
+				level = lines[skillLineId].rank
+			elseif C_TradeSkillUI and C_TradeSkillUI.GetProfessionInfoBySkillLineID then
+				-- Only returns values once the profession window has been opened.
+				local info = C_TradeSkillUI.GetProfessionInfoBySkillLineID(skillLineId)
+				level = info and info.skillLevel
+			end
+			level = level or 0
 			return level > 0 and level >= minLevel, level
+		end,
+
+		--	Internal Use.
+		--	The skill lines of the character that C_SkillInfo reports (WoW: Forever and retail), keyed by skill line id:
+		--	{ rank, maxRank, parent (the profession a tier belongs to, 0 for none), name }.  Headers are left out.
+		--	@return The table, or nil when the client has no C_SkillInfo or reports no lines yet.
+		_SkillLines = function(self)
+			if self._skillLinesCache then return self._skillLinesCache end
+			if not (C_SkillInfo and C_SkillInfo.GetNumSkillLines and C_SkillInfo.GetSkillLineInfo) then return nil end
+			local lines = {}
+			for i = 1, C_SkillInfo.GetNumSkillLines() do
+				local info = C_SkillInfo.GetSkillLineInfo(i)
+				if info and not info.isHeader and info.skillID then
+					lines[info.skillID] = { rank = info.rank or 0, maxRank = info.maxRank or 0, parent = info.parentSkillLineID or 0, name = info.name }
+				end
+			end
+			if nil == next(lines) then return nil end		-- not loaded yet, so do not keep it
+			self._skillLinesCache = lines
+			return lines
+		end,
+
+		--	Internal Use.
+		--	The skill level in the profession GetProfessions reports for the code (the current expansion's tier on retail),
+		--	matched by the skill line id, so the language does not matter.
+		--	@return The level, or Grail.NO_SKILL when the character does not have the profession.
+		_ProfessionRank = function(self, professionCode)
+			if not (GetProfessions and GetProfessionInfo) then return self.NO_SKILL end
+			local baseId = self.professionBaseIdMapping[professionCode]
+			local professionName = self.professionMapping[professionCode]
+			local indices = { GetProfessions() }
+			for i = 1, 7 do
+				local index = indices[i]
+				if index then
+					local name, _, rank, _, _, _, skillLine = GetProfessionInfo(index)
+					if (baseId and skillLine == baseId) or (nil == skillLine and name == professionName) then
+						return rank or self.NO_SKILL
+					end
+				end
+			end
+			return self.NO_SKILL
+		end,
+
+		--	Internal Use.
+		--	A text that changes whenever a profession is learned, unlearned or its level (or a tier's) changes, so that
+		--	the profession status of quests is only recalculated then.
+		_ProfessionSignature = function(self)
+			local parts = {}
+			local lines = self:_SkillLines()
+			if lines then
+				local baseIds = {}
+				for _, baseId in pairs(self.professionBaseIdMapping) do baseIds[baseId] = true end
+				for skillId, line in pairs(lines) do
+					if baseIds[skillId] or baseIds[line.parent] then
+						tinsert(parts, skillId .. ":" .. line.rank .. ":" .. line.maxRank)
+					end
+				end
+			elseif GetNumSkillLines and GetSkillLineInfo then
+				local names = {}
+				for _, name in pairs(self.professionMapping) do names[name] = true end
+				for i = 1, GetNumSkillLines() do
+					local skillName, header, _, skillRank, _, _, skillMaxRank = GetSkillLineInfo(i)
+					if not header and names[skillName] then
+						tinsert(parts, skillName .. ":" .. tostring(skillRank) .. ":" .. tostring(skillMaxRank))
+					end
+				end
+			end
+			table.sort(parts)
+			return table.concat(parts, ",")
 		end,
 
 		--	Internal Use.
@@ -14664,7 +14722,13 @@ if factionId == nil then print("Rep nil issue:", reputationName, reputationId, r
 				end
 				-- Only set an invalidation if the quest is not already completed
 				if 0 == bitband(retval, self.bitMaskCompleted) and self:IsInvalidated(questId) then retval = retval + self.bitMaskInvalidated end		-- !!!!! here is RAM usage !!!!!
-				if not self:MeetsRequirementProfession(questId) then retval = retval + self.bitMaskProfession tinsert(self.questStatusCache["P"], questId) end
+				-- A quest that has a profession requirement is listed whether it is met or not, so that a profession being
+				-- unlearned (or a tier going away) recalculates it as well.
+				-- (A counter, because working out a prerequisite quest can run this code again inside the call below.)
+				local professionCodesBefore = self.professionCodesSeen or 0
+				local meetsProfession = self:MeetsRequirementProfession(questId)
+				if not meetsProfession then retval = retval + self.bitMaskProfession end
+				if not meetsProfession or (self.professionCodesSeen or 0) > professionCodesBefore then tinsert(self.questStatusCache["P"], questId) end
 				if not self:MeetsRequirementReputation(questId) then retval = retval + self.bitMaskReputation end
 				if self.questReputationRequirements[questId] then tinsert(self.questStatusCache["R"], questId) end
 				if not self:MeetsRequirementHoliday(questId) then retval = retval + self.bitMaskHoliday end
