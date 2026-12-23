@@ -10261,6 +10261,9 @@ end
 		end,
 
 		_HandleEventSkillLinesChanged = function(self)
+			-- Opening and closing the headers in _GlobalSkillLines fires this event itself; that is no change of a profession.
+			if self.skillListToggledAt and GetTime() - self.skillListToggledAt < 0.5 then return end
+			self._openedSkillLines = nil
 			for spellId in pairs(self.questStatusCache['S']) do
 				self:_StatusCodeInvalidate(self.questStatusCache['S'][spellId])
 			end
@@ -13201,17 +13204,54 @@ end
 		end,
 
 		--	Internal Use.
+		--	The lines of the global skill list (Classic Era and the other Classic clients that still have it).  A collapsed
+		--	header hides its lines from that list, so collapsed headers are opened for the reading and closed again.  What
+		--	was read that way is kept until the next change, so that asking for quest after quest does not toggle them again.
+		--	@return A table of { name, rank, maxRank } of the lines that are no headers, or nil when the client has no such list.
+		_GlobalSkillLines = function(self)
+			if not (GetNumSkillLines and GetSkillLineInfo) then return nil end
+			local collapsed, anyCollapsed = {}, false
+			for i = 1, GetNumSkillLines() do
+				local name, header, expanded = GetSkillLineInfo(i)
+				if header and not expanded then
+					collapsed[name] = true
+					anyCollapsed = true
+				end
+			end
+			if anyCollapsed and self._openedSkillLines then return self._openedSkillLines end
+			local open = anyCollapsed and ExpandSkillHeader and CollapseSkillHeader
+			if open then
+				self.skillListToggledAt = GetTime()
+				ExpandSkillHeader(0)
+			end
+			local lines = {}
+			for i = 1, GetNumSkillLines() do
+				local name, header, _, rank, _, _, maxRank = GetSkillLineInfo(i)
+				if not header then lines[#lines + 1] = { name = name, rank = rank, maxRank = maxRank } end
+			end
+			if open then
+				for i = GetNumSkillLines(), 1, -1 do
+					local name, header = GetSkillLineInfo(i)
+					if header and collapsed[name] then CollapseSkillHeader(i) end
+				end
+				self._openedSkillLines = lines
+			end
+			return lines
+		end,
+
+		--	Internal Use.
 		--	The skill level in the profession of the code that the global skill list reports (Classic Era and the other Classic
 		--	clients that still have it), matched by the localized name because that list knows no ids.
 		--	@return The level, or Grail.NO_SKILL when the character does not have the profession or the client has no such list.
 		_ProfessionRankByName = function(self, professionCode)
 			local professionName = self.professionMapping[professionCode]
-			if nil == professionName or not (GetNumSkillLines and GetSkillLineInfo) then return self.NO_SKILL end
+			if nil == professionName then return self.NO_SKILL end
+			local globalLines = self:_GlobalSkillLines()
+			if not globalLines then return self.NO_SKILL end
 			local skillLevel = self.NO_SKILL
-			for i = 1, GetNumSkillLines() do
-				local skillName, header, _, skillRank = GetSkillLineInfo(i)
-				if not header and skillName == professionName then
-					skillLevel = skillRank
+			for _, line in ipairs(globalLines) do
+				if line.name == professionName then
+					skillLevel = line.rank
 				end
 			end
 			return skillLevel
@@ -13254,13 +13294,13 @@ end
 					if entry then entry.tiers[skillId] = { rank = line.rank, maxRank = line.maxRank } end
 				end
 			end
-			if nil == next(snapshot) and GetNumSkillLines and GetSkillLineInfo then
+			local globalLines = nil == next(snapshot) and self:_GlobalSkillLines()
+			if globalLines then
 				local names = {}
 				for _, name in pairs(self.professionMapping) do names[name] = true end
-				for i = 1, GetNumSkillLines() do
-					local skillName, header, _, skillRank, _, _, skillMaxRank = GetSkillLineInfo(i)
-					if not header and names[skillName] then
-						snapshot[skillName] = { name = skillName, rank = skillRank, maxRank = skillMaxRank, tiers = {} }
+				for _, line in ipairs(globalLines) do
+					if names[line.name] then
+						snapshot[line.name] = { name = line.name, rank = line.rank, maxRank = line.maxRank, tiers = {} }
 					end
 				end
 			end
