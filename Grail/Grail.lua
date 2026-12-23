@@ -15350,7 +15350,8 @@ if locale == "deDE" then
 	me.nameTaleMagmaPact = "Geschichte vom Magmapakt"
 	me.nameTaleWeakling = "Geschichte vom Schwächling"
 
-	me.professionMapping = { ['A'] = 'Alchemie', ['B'] = 'Schmiedekunst', ['C'] = 'Kochkunst', ['E'] = 'Verzauberkunst', ['F'] = 'Angeln', ['H'] = 'Kräuterkunde', ['I'] = 'Inschriftenkunde', ['J'] = 'Juwelenschleifen', ['L'] = 'Lederverarbeitung', ['M'] = 'Bergbau', ['N'] = 'Ingenieurskunst', ['R'] = 'Reiten', ['S'] = 'Kürschnerei', ['T'] = 'Schneiderei', ['X'] = 'Archäologie', ['Z'] = 'Erste Hilfe', }
+	-- Classic Era and WoW: Forever call Alchemy "Alchimie", Retail and Mists of Pandaria Classic "Alchemie".
+	me.professionMapping = { ['A'] = ((me.existsClassicEra or me.existsForever) and 'Alchimie' or 'Alchemie'), ['B'] = 'Schmiedekunst', ['C'] = 'Kochkunst', ['E'] = 'Verzauberkunst', ['F'] = 'Angeln', ['H'] = 'Kräuterkunde', ['I'] = 'Inschriftenkunde', ['J'] = 'Juwelenschleifen', ['L'] = 'Lederverarbeitung', ['M'] = 'Bergbau', ['N'] = 'Ingenieurskunst', ['R'] = 'Reiten', ['S'] = 'Kürschnerei', ['T'] = 'Schneiderei', ['X'] = 'Archäologie', ['Z'] = 'Erste Hilfe', }
 
 	UpdateLocalizedRaceNamesSafely('A', 'Pandaren', 'Pandaren')
 	UpdateLocalizedRaceNamesSafely('B', 'Blutelf', 'Blutelfe')
