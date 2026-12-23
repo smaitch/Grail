@@ -13276,8 +13276,9 @@ end
 
 		--	Internal Use.
 		--	The professions of the character as { [key] = { name, rank, maxRank, tiers = { [skillId] = { rank, maxRank } } } }.  The key is
-		--	the base skill line id; the localized name where the client knows no ids (Classic Era).  C_SkillInfo is asked first
-		--	and the global skill list only when that lists no profession, so every client variant finds its professions.
+		--	the base skill line id; the localized name where the client knows no ids (Classic Era, and Riding).  C_SkillInfo is asked
+		--	first; where that lists no profession, the ids of GetProfessions (Mists of Pandaria Classic) are used and the global
+		--	skill list adds what is left by name, so every client variant finds its professions.
 		_ProfessionSnapshot = function(self)
 			local snapshot = {}
 			local lines = self:_SkillLines()
@@ -13294,13 +13295,32 @@ end
 					if entry then entry.tiers[skillId] = { rank = line.rank, maxRank = line.maxRank } end
 				end
 			end
-			local globalLines = nil == next(snapshot) and self:_GlobalSkillLines()
-			if globalLines then
-				local names = {}
-				for _, name in pairs(self.professionMapping) do names[name] = true end
-				for _, line in ipairs(globalLines) do
-					if names[line.name] then
-						snapshot[line.name] = { name = line.name, rank = line.rank, maxRank = line.maxRank, tiers = {} }
+			if nil == next(snapshot) then
+				local known = {}
+				-- By skill line id where the client reports one (Mists of Pandaria Classic), whatever the profession is called.
+				if GetProfessions and GetProfessionInfo then
+					local baseIds = {}
+					for _, baseId in pairs(self.professionBaseIdMapping) do baseIds[baseId] = true end
+					local indices = { GetProfessions() }
+					for i = 1, 7 do
+						if indices[i] then
+							local name, _, rank, maxRank, _, _, skillLine = GetProfessionInfo(indices[i])
+							if skillLine and baseIds[skillLine] then
+								snapshot[skillLine] = { name = name, rank = rank, maxRank = maxRank, tiers = {} }
+								known[name] = true
+							end
+						end
+					end
+				end
+				-- What the ids do not cover, by name from the global skill list: everything on Classic Era, and Riding.
+				local globalLines = self:_GlobalSkillLines()
+				if globalLines then
+					local names = {}
+					for _, name in pairs(self.professionMapping) do names[name] = true end
+					for _, line in ipairs(globalLines) do
+						if names[line.name] and not known[line.name] then
+							snapshot[line.name] = { name = line.name, rank = line.rank, maxRank = line.maxRank, tiers = {} }
+						end
 					end
 				end
 			end
