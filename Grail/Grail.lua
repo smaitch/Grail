@@ -9162,7 +9162,7 @@ end
 					end
 				end
 				if checkEverAbandoned or checkNeverAbandoned then questEverAbandoned = Grail:HasQuestEverBeenAbandoned(value) end
-				if checkProfession then professionGood = Grail:ProfessionExceeds(subcode, value) end
+				if checkProfession then professionGood = Grail:ProfessionExceeds(subcode, value, questId) end
 				if checkSkillLineProfession then professionGood = Grail:ProfessionSkillLineExceeds(math.floor(value / 1000), value % 1000) end
 				if checkProfession or checkSkillLineProfession then Grail.professionCodesSeen = (Grail.professionCodesSeen or 0) + 1 end	-- see StatusCode
 				if checkEverAccepted then questEverAccepted = Grail:HasQuestEverBeenAccepted(value) end
@@ -11625,7 +11625,7 @@ end
 								-- we ignore these because they are not profession requirements.
 							else
 								local profValue = tonumber(strsub(codeArray[i], 3, 5))
-								local exceeds, skillLevel = self:ProfessionExceeds(controlValue, profValue)
+								local exceeds, skillLevel = self:ProfessionExceeds(controlValue, profValue, questId)
 								if not exceeds then
 									retval = false
 --									tinsert(failures, codeArray[i].." actual: "..skillLevel)
@@ -13053,6 +13053,13 @@ end
 			-- 'Junkyard Tinkering',	-- 2720,
 			-- 'Stygia Crafting',		-- 2811,
 		},
+
+		--	Cooking and Fishing tiers in the order of professionSkillLineIdMapping (Classic .. Midnight), for
+		--	checking the level a quest requires; C_SkillInfo lists every learned tier with these ids.
+		professionTierIdMapping = {
+			C = { 2548, 2547, 2546, 2545, 2544, 2543, 2542, 2541, 2752, 2824, 2873, 2908, },
+			F = { 2592, 2591, 2590, 2589, 2588, 2587, 2586, 2585, 2754, 2826, 2876, 2911, },
+		},
 		-- The base skill line id of each profession, as GetProfessionInfo and C_SkillInfo report it (the tiers above have
 		-- this id as their parent).  Riding has no profession slot, so it is not listed.
 		professionBaseIdMapping = { A = 171, B = 164, C = 185, E = 333, F = 356, H = 182, I = 773, J = 755, L = 165, M = 186, N = 202, S = 393, T = 197, X = 794, Z = 129, },
@@ -13115,15 +13122,50 @@ end
 		end,
 
 		--	Internal Use.
+		--	Retail counts a profession per expansion tier.  Quests with an id below 40000 give the level on the former
+		--	continuous scale (Classic up to 300, then 75 per expansion up to Pandaria, 100 for Draenor and Legion); later
+		--	quests give the level of the tier of their own expansion.
+		--	@return The skill line id of the tier and the level required in it, or nil where the level is compared as before.
+		_ProfessionTierFor = function(self, professionCode, professionValue, questId)
+			if not self.existsMainline or "R" == professionCode or professionValue <= 1 then return nil end
+			local tiers = self.professionSkillLineIdMapping[professionCode] or self.professionTierIdMapping[professionCode]
+			if nil == tiers then return nil end
+			if nil ~= questId and questId >= 40000 then
+				local expansion = self:ExpansionForQuest(questId)
+				if nil ~= expansion and expansion >= 7 and tiers[expansion + 1] then
+					return tiers[expansion + 1], professionValue
+				end
+				return nil
+			end
+			-- Without a quest only a level above 300 is certainly on the former scale.
+			if nil == questId and professionValue <= 300 then return nil end
+			local bands = { { 300, 0 }, { 375, 300 }, { 450, 375 }, { 525, 450 }, { 600, 525 }, { 700, 600 }, { 800, 700 } }
+			for tier, band in ipairs(bands) do
+				if professionValue <= band[1] then
+					return tiers[tier], professionValue - band[2]
+				end
+			end
+			return nil
+		end,
+
+		--	Internal Use.
 		--	Returns whether the character has the profession specified by the code exceeding the specified level.
 		--	@param professionCode The code representing the profession as used in Grail.professionMapping
 		--	@param professionValue The skill level to use in comparison.
+		--	@param questId Optional quest whose requirement it is; on Retail it selects the expansion tier.
 		--	@return True when the character possesses the skill in excess of the indicated value, false otherwise.
 		--	@return The actual skill level the character posseses or Grail.NO_SKILL if the character does not have the specified skill.
 		--	@use hasSkill, skillLevel = Grail:ProfessionExceeds('Z', 125)
-		ProfessionExceeds = function(self, professionCode, professionValue)
+		ProfessionExceeds = function(self, professionCode, professionValue, questId)
 			local retval = false
 			local skillLevel = self.NO_SKILL
+			local skillLineId, tierValue = self:_ProfessionTierFor(professionCode, professionValue, questId)
+			local lines = skillLineId and self:_SkillLines()
+			if lines then
+				local line = lines[skillLineId]
+				local rank = (line and line.maxRank > 0) and line.rank or self.NO_SKILL
+				return rank >= tierValue, rank
+			end
 			if "R" == professionCode then
 				skillLevel = self:_RidingSkillLevel()
 			else
