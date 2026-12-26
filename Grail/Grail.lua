@@ -642,6 +642,12 @@ local bitband, bitbnot, bitrshift, bitbxor, bitbor = bit.band, bit.bnot, bit.rsh
 local assert, wipe = assert, wipe
 local floor, mod = math.floor, mod
 
+-- Reusable scratch tables for UNIT_AURA diffing (avoids per-event table/string GC churn).
+local _auraSeenPrev = {}
+local _auraSeenCurr = {}
+local _auraCountPrev = 0
+local _auraSpellsToNuke = {}
+
 
 -- BEGIN Grail_SafeGetAuraDataByIndex wrapper
 -- As of 12.1, GetAuraDataByIndex() itself raises "Auras cannot be accessed when secret
@@ -3583,10 +3589,10 @@ if self.GDE.debug then print("GARRISON_BUILDING_UPDATE ", buildingId) end
 			-- Actually in more modern times PLAYER_REGEN_ENABLED remains registered.
 			['PLAYER_REGEN_ENABLED'] = function(self, frame)
 				self.inCombat = nil
-				local t, type
-				while (0 < self.delayedEventsCount) do
-					t = self.delayedEvents[1]
-					type = t[1]
+				local idx = 1
+				while idx <= self.delayedEventsCount do
+					local t = self.delayedEvents[idx]
+					local type = t[1]
 					if 'UNIT_SPELLCAST_SUCCEEDED' == type then
 						self:_StatusCodeInvalidate(self.questStatusCache['Z'][t[2]])
 						self:_NPCLocationInvalidate(self.npcStatusCache['Z'][t[2]])
@@ -3635,11 +3641,25 @@ if self.GDE.debug then print("GARRISON_BUILDING_UPDATE ", buildingId) end
 					elseif 'CRITERIA_COMPLETE' == type then
 						self:_HandleCriteriaComplete(t[2])
 					end
-					tremove(self.delayedEvents, 1)
-					self.delayedEventsCount = self.delayedEventsCount - 1
+					self.delayedEvents[idx] = nil
+					idx = idx + 1
 					if InCombatLockdown() then			-- we have entered combat since we started processing, so abandon ship for now
 						break
 					end
+				end
+				if idx > self.delayedEventsCount then
+					self.delayedEventsCount = 0
+				else
+					local remaining = self.delayedEventsCount - idx + 1
+					for i = 1, remaining do
+						self.delayedEvents[i] = self.delayedEvents[idx + i - 1]
+						self.delayedEvents[idx + i - 1] = nil
+					end
+					self.delayedEventsCount = remaining
+				end
+				if self._pendingUnitAura and not InCombatLockdown() then
+					self._pendingUnitAura = nil
+					self:_HandleEventUnitAura()
 				end
 --				if 0 == self.delayedEventsCount then
 --					frame:UnregisterEvent("PLAYER_REGEN_ENABLED")
@@ -3878,51 +3898,11 @@ if self.GDE.debug then print("GARRISON_BUILDING_UPDATE ", buildingId) end
 
 			['UNIT_AURA'] = function(self, frame, arg1)
 				if arg1 == "player" then
-					-- Collect all current aura spell IDs in one pass.
-					local currentSpellIds = {}
-					local i = 1
-					while true do
-						local name, spellId = self:UnitAura(arg1, i)
-						if not name then break end
-						local sid = tonumber(spellId)
-						if sid then tinsert(currentSpellIds, sid) end
-						i = i + 1
+					if self.inCombat and self.GDE.delayEvents then
+						self._pendingUnitAura = true
+						return
 					end
-
-					-- Build a cheap sorted fingerprint and skip all work if auras are unchanged.
-					table.sort(currentSpellIds)
-					local currentKey = table.concat(currentSpellIds, ",")
-					if currentKey == self._lastPlayerAuraKey then return end
-					self._lastPlayerAuraKey = currentKey
-
-					-- Auras changed: update tracking and invalidate affected caches.
-					local spellsToNuke = {}
-					if nil == self.spellsToHandle then self.spellsToHandle = {} end
-					self.spellsJustHandled = {}
-					for _, spellId in ipairs(currentSpellIds) do
-						self:_MarkQuestInDatabase(spellId, GrailDatabasePlayer["buffsExperienced"])
-						if nil ~= self.questStatusCache['B'][spellId] or nil ~= self.questStatusCache['Y'][spellId] then
-							if not tContains(spellsToNuke, spellId) then tinsert(spellsToNuke, spellId) end
-							self.spellsToHandle[spellId] = true
-							self.spellsJustHandled[spellId] = true
-						end
-					end
-					for spellId, _ in pairs(self.spellsToHandle) do
-						if not self.spellsJustHandled[spellId] then
-							if not tContains(spellsToNuke, spellId) then tinsert(spellsToNuke, spellId) end
-							self.spellsToHandle[spellId] = nil
-						end
-					end
-					if not self.inCombat or not self.GDE.delayEvents then
-						for i = 1, #spellsToNuke do
-							self:_StatusCodeInvalidate(self.questStatusCache['B'][spellsToNuke[i]])
-							self:_StatusCodeInvalidate(self.questStatusCache['Y'][spellsToNuke[i]])
-							self:_NPCLocationInvalidate(self.npcStatusCache['B'][spellsToNuke[i]])
-							self:_NPCLocationInvalidate(self.npcStatusCache['Y'][spellsToNuke[i]])
-						end
-					else
-						self:_RegisterDelayedEvent(frame, { 'UNIT_AURA', spellsToNuke } )
-					end
+					self:_HandleEventUnitAura()
 				end
 			end,
 
@@ -3955,11 +3935,15 @@ if self.GDE.debug then print("GARRISON_BUILDING_UPDATE ", buildingId) end
 					end
 					self:_MarkQuestInDatabase(spellId, GrailDatabasePlayer["spellsCast"])
 					if nil ~= self.questStatusCache and nil ~= self.questStatusCache['Z'] then
-						if not self.inCombat or not self.GDE.delayEvents then
-							self:_StatusCodeInvalidate(self.questStatusCache['Z'][spellId])
-							self:_NPCLocationInvalidate(self.npcStatusCache['Z'][spellId])
-						else
-							self:_RegisterDelayedEvent(frame, { 'UNIT_SPELLCAST_SUCCEEDED', spellId } )
+						local qZ = self.questStatusCache['Z'][spellId]
+						local nZ = self.npcStatusCache and self.npcStatusCache['Z'] and self.npcStatusCache['Z'][spellId]
+						if nil ~= qZ or nil ~= nZ then
+							if not self.inCombat or not self.GDE.delayEvents then
+								self:_StatusCodeInvalidate(qZ)
+								self:_NPCLocationInvalidate(nZ)
+							else
+								self:_RegisterDelayedEvent(frame, { 'UNIT_SPELLCAST_SUCCEEDED', spellId } )
+							end
 						end
 					end
 				end
@@ -9725,18 +9709,22 @@ end
 			local used
 			local targetName = nil
 			local npcId = nil
-			local searchTable = {}
 			if useMouseoverOnly then
-				tinsert(searchTable, "mouseover")
-			else
-				if useTargetFirst then tinsert(searchTable, "target") end
-				tinsert(searchTable, "npc")
-				tinsert(searchTable, "questnpc")
-			end
-			for k, v in pairs(searchTable) do
-				used = v
+				used = "mouseover"
 				targetName = UnitName(used)
-				if nil ~= targetName then break end
+			else
+				if useTargetFirst then
+					used = "target"
+					targetName = UnitName(used)
+				end
+				if nil == targetName then
+					used = "npc"
+					targetName = UnitName(used)
+				end
+				if nil == targetName then
+					used = "questnpc"
+					targetName = UnitName(used)
+				end
 			end
 			if nil ~= targetName then
 				-- Dead units and some living NPCs in protected/instanced contexts (e.g. raid
@@ -10292,6 +10280,86 @@ end
 				end
 			end
 			self:_StatusCodeInvalidate(questsToInvalidate)
+		end,
+
+		_HandleEventUnitAura = function(self)
+			-- Collect all current aura spell IDs into a reusable set and detect any change
+			-- without sorting or allocating temporary tables/strings.
+			wipe(_auraSeenCurr)
+			local countCurr = 0
+			local changed = false
+			local i = 1
+			while true do
+				local name, spellId = self:UnitAura("player", i)
+				if not name then break end
+				local sid = tonumber(spellId)
+				if sid and not _auraSeenCurr[sid] then
+					_auraSeenCurr[sid] = true
+					countCurr = countCurr + 1
+					if not _auraSeenPrev[sid] then
+						changed = true
+					end
+				end
+				i = i + 1
+			end
+
+			if not changed and countCurr == _auraCountPrev then
+				return
+			end
+
+			-- Swap sets: _auraSeenPrev now holds the current active set and
+			-- _auraSeenCurr holds the previous active set.
+			_auraSeenPrev, _auraSeenCurr = _auraSeenCurr, _auraSeenPrev
+			_auraCountPrev = countCurr
+
+			-- Auras changed: update tracking and invalidate affected caches.
+			local spellsToNuke = _auraSpellsToNuke
+			wipe(spellsToNuke)
+			local nukeCount = 0
+			local spellsToHandle = self.spellsToHandle
+			if nil == spellsToHandle then
+				spellsToHandle = {}
+				self.spellsToHandle = spellsToHandle
+			end
+			local spellsJustHandled = self.spellsJustHandled
+			if nil == spellsJustHandled then
+				spellsJustHandled = {}
+				self.spellsJustHandled = spellsJustHandled
+			else
+				wipe(spellsJustHandled)
+			end
+			local buffsDB = GrailDatabasePlayer["buffsExperienced"]
+			local qCacheB = self.questStatusCache['B']
+			local qCacheY = self.questStatusCache['Y']
+			for spellId in pairs(_auraSeenPrev) do
+				if not _auraSeenCurr[spellId] then
+					self:_MarkQuestInDatabase(spellId, buffsDB)
+				end
+				if nil ~= qCacheB[spellId] or nil ~= qCacheY[spellId] then
+					nukeCount = nukeCount + 1
+					spellsToNuke[nukeCount] = spellId
+					spellsToHandle[spellId] = true
+					spellsJustHandled[spellId] = true
+				end
+			end
+			for spellId in pairs(spellsToHandle) do
+				if not spellsJustHandled[spellId] then
+					nukeCount = nukeCount + 1
+					spellsToNuke[nukeCount] = spellId
+					spellsToHandle[spellId] = nil
+				end
+			end
+			if nukeCount > 0 then
+				local nCacheB = self.npcStatusCache['B']
+				local nCacheY = self.npcStatusCache['Y']
+				for j = 1, nukeCount do
+					local sid = spellsToNuke[j]
+					self:_StatusCodeInvalidate(qCacheB[sid])
+					self:_StatusCodeInvalidate(qCacheY[sid])
+					self:_NPCLocationInvalidate(nCacheB[sid])
+					self:_NPCLocationInvalidate(nCacheY[sid])
+				end
+			end
 		end,
 
 		_HandleEventUpdateExpansionLevel = function(self, unk1, unk2, oldExpansion, unk3, upgFromExpTrial)
