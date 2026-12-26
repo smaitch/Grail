@@ -7,6 +7,6 @@
 ## LoadOnDemand: 1
 ## IconTexture: 236669
 
-Grail-Reputations-_retail_.lua
-Grail-Reputations-_classic_.lua
-Grail-Reputations-_forever_.lua
+Grail-Reputations-_retail_.lua [AllowLoadGameType standard, mists]
+Grail-Reputations-_classic_.lua [AllowLoadGameType vanilla, tbc]
+Grail-Reputations-_forever_.lua [AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]
